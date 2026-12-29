@@ -1,0 +1,92 @@
+name: 'ARS Agent Readiness Audit (aiagent.org)'
+description: 'Audit an agent.json manifest against the 12-Factor Production AI Agent Standard (ARS v1.2), emit SARIF 2.1.0, or verify signed per-step decision-proof traces in CI.'
+author: 'aiagent.org'
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  manifest:
+    description: 'Path to your agent.json manifest file.'
+    required: false
+    default: 'agent.json'
+  min-score:
+    description: 'Minimum ARS v1.2 readiness score (0-12) required to pass CI.'
+    required: false
+    default: '9'
+  verify-proofs:
+    description: 'Optional path to an ARS v1.2 JSONL step-proof trace (linear or DAG) to verify in CI.'
+    required: false
+    default: ''
+  jwks:
+    description: 'Optional path to a JWKS JSON file to cryptographically verify Ed25519/ES256 proof signatures.'
+    required: false
+    default: ''
+  public-key:
+    description: 'Optional path to a PEM public key file to cryptographically verify Ed25519/ES256 proof signatures.'
+    required: false
+    default: ''
+  sarif-file:
+    description: 'Optional file path to write SARIF 2.1.0 output for GitHub Code Scanning (e.g. ars-results.sarif).'
+    required: false
+    default: ''
+
+outputs:
+  score:
+    description: 'ARS v1.2 readiness score (0-12).'
+    value: ${{ steps.ars_audit.outputs.score }}
+  tier:
+    description: 'Readiness tier (Prototype, Staging Hardened, Production Ready, Enterprise Certified).'
+    value: ${{ steps.ars_audit.outputs.tier }}
+  badge-markdown:
+    description: 'Copy-ready Markdown compliance badge for your README.'
+    value: ${{ steps.ars_audit.outputs.badge_markdown }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run ARS v1.2 Audit
+      id: ars_audit
+      shell: bash
+      env:
+        ARS_MANIFEST: ${{ inputs.manifest }}
+        ARS_MIN_SCORE: ${{ inputs.min-score }}
+        ARS_VERIFY_PROOFS: ${{ inputs.verify-proofs }}
+        ARS_JWKS: ${{ inputs.jwks }}
+        ARS_PUBLIC_KEY: ${{ inputs.public-key }}
+        ARS_SARIF_FILE: ${{ inputs.sarif-file }}
+        ARS_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        if [ -n "$ARS_VERIFY_PROOFS" ]; then
+          PROOF_ARGS=(--verify-proofs "$ARS_VERIFY_PROOFS")
+          if [ -n "$ARS_JWKS" ]; then
+            PROOF_ARGS+=(--jwks "$ARS_JWKS")
+          fi
+          if [ -n "$ARS_PUBLIC_KEY" ]; then
+            PROOF_ARGS+=(--public-key "$ARS_PUBLIC_KEY")
+          fi
+          node "$ARS_ACTION_PATH/cli/ars-check.mjs" "${PROOF_ARGS[@]}"
+        fi
+        if [ -f "$ARS_MANIFEST" ]; then
+          set +e
+          JSON_OUT=$(node "$ARS_ACTION_PATH/cli/ars-check.mjs" "$ARS_MANIFEST" --min-score "$ARS_MIN_SCORE" --json)
+          EXIT_CODE=$?
+          if [ -n "$ARS_SARIF_FILE" ]; then
+            node "$ARS_ACTION_PATH/cli/ars-check.mjs" "$ARS_MANIFEST" --min-score "$ARS_MIN_SCORE" --sarif > "$ARS_SARIF_FILE" || true
+          fi
+          set -e
+          node "$ARS_ACTION_PATH/cli/ars-check.mjs" "$ARS_MANIFEST" --min-score "$ARS_MIN_SCORE" || true
+          SCORE=$(printf '%s' "$JSON_OUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.score ?? 0);")
+          TIER=$(printf '%s' "$JSON_OUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.tier ?? '');")
+          BADGE=$(printf '%s' "$JSON_OUT" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.badgeMarkdown ?? '');")
+          {
+            echo "score=$SCORE"
+            echo "tier=$TIER"
+            echo "badge_markdown=$BADGE"
+          } >> "$GITHUB_OUTPUT"
+          exit "$EXIT_CODE"
+        elif [ -z "$ARS_VERIFY_PROOFS" ]; then
+          echo "❌ Manifest file not found: $ARS_MANIFEST" >&2
+          exit 2
+        fi

@@ -1,0 +1,405 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagent.org/schemas/agent-v1.json",
+  "title": "aiagent.org Production AI Agent Manifest (ARS v1.2)",
+  "description": "Canonical open manifest schema for declaring autonomous AI agent identity, kill switch, model routing, sandbox isolation, business-entity idempotency & retry policies, signed per-step decision proofs, MCP SHA-256 pinning, A2A delegation caps, EU AI Act / ISO 42001 governance, FinOps bounds, guardrails, and evaluation compliance under the aiagent.org 12-Factor Production AI Agent Standard (ARS v1.0 / v1.1 / v1.2).",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "repository",
+    "runtime",
+    "models",
+    "safety"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri",
+      "default": "https://aiagent.org/schemas/agent-v1.json"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "enum": ["1.0.0", "1.1.0", "1.2.0"]
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$",
+      "description": "Globally unique kebab-case agent identifier."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "tagline": {
+      "type": "string",
+      "maxLength": 180
+    },
+    "license": {
+      "type": "string",
+      "description": "SPDX license identifier (e.g., MIT, Apache-2.0)."
+    },
+    "repository": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https://"
+    },
+    "runtime": {
+      "type": "object",
+      "required": ["isolation", "entryCommand"],
+      "properties": {
+        "isolation": {
+          "type": "string",
+          "enum": ["firecracker-microvm", "gvisor", "docker-rootless", "wasm-pyodide", "process-restricted"]
+        },
+        "entryCommand": {
+          "type": "string",
+          "minLength": 2
+        },
+        "checkpointing": {
+          "type": "boolean",
+          "default": true
+        },
+        "idempotencyKeys": {
+          "type": "boolean",
+          "default": true
+        },
+        "idempotencyKeyStrategy": {
+          "type": "string",
+          "enum": ["business-entity-key", "run-step-args-hash", "caller-supplied", "none"],
+          "description": "How deterministic idempotency keys are derived for side-effecting tool invocations. Use business-entity-key (with tools[].idempotencyKeyFields) so keys survive LLM re-plans across steps; run-step-args-hash only protects against transport retries of the same step."
+        },
+        "egressPolicy": {
+          "type": "string",
+          "enum": ["default-deny-allowlist", "vpc-isolated", "none-offline", "unrestricted"],
+          "description": "Outbound network policy for the agent runtime/sandbox (prevents data exfiltration and SSRF on prompt injection)."
+        },
+        "allowedEgressDomains": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Explicitly allowlisted outbound domains (e.g. ['api.stripe.com', 'api.anthropic.com']) when egressPolicy is 'default-deny-allowlist'."
+        },
+        "blockPrivateIpAndImds": {
+          "type": "boolean",
+          "default": true,
+          "description": "Blocks RFC 1918 private IPs, link-local ranges, and cloud metadata endpoints (169.254.169.254) from the agent sandbox."
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "description": "Persistent memory & context poisoning defenses (OWASP ASI06 / MITRE ATLAS AML.T0080).",
+      "properties": {
+        "persistent": { "type": "boolean", "default": false },
+        "provenanceTagging": {
+          "type": "boolean",
+          "description": "Tags every memory write with source trust provenance (user_direct, external_untrusted, tool_output) so untrusted data cannot override privileged instructions."
+        },
+        "sanitizeOnWrite": {
+          "type": "boolean",
+          "description": "Scans external content for indirect prompt injection before committing to episodic or vector memory."
+        },
+        "tenantIsolation": {
+          "type": "string",
+          "enum": ["hard-namespace-rls", "logical-filter", "none"],
+          "description": "Database-layer tenant/user isolation policy for vector embeddings and episodic memory stores."
+        },
+        "untrustedTtlHours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760,
+          "description": "Automatic expiration TTL (hours) for memory records derived from external or untrusted sources."
+        }
+      }
+    },
+    "tools": {
+      "type": "array",
+      "description": "Per-tool side-effect, idempotency, and retry safety contracts (ARS v1.1).",
+      "items": {
+        "type": "object",
+        "required": ["name", "sideEffect", "idempotent", "retryPolicy"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "sideEffect": {
+            "type": "string",
+            "enum": ["read-only", "idempotent-write", "non-idempotent-write"]
+          },
+          "idempotent": { "type": "boolean" },
+          "retryPolicy": {
+            "type": "string",
+            "enum": ["safe-exponential", "idempotency-key-required", "never-auto-retry"]
+          },
+          "requiresHitl": { "type": "boolean", "default": false },
+          "idempotencyKeyFields": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "description": "Immutable domain/business-record identifiers ONLY (e.g. ['charge_id', 'refund_request_id'] or ['booking_id', 'booking_version']). Never include mutable or LLM-computed fields like amount_cents, fee, total, or reason—if the model recalculates a fee on re-plan, the key would change and trigger a duplicate write."
+          },
+          "idempotencyKeyOrigin": {
+            "type": "string",
+            "enum": ["upstream-caller-record", "gateway-derived", "agent-minted", "none"],
+            "description": "Where idempotency key identifiers originate. MUST be 'upstream-caller-record' (e.g. support ticket ID, return form ID, booking ID + version) or 'gateway-derived' outside the LLM—never 'agent-minted', or a re-plan / full run restart mints a fresh UUID and bypasses deduplication."
+          },
+          "gatewayEnforced": {
+            "type": "boolean",
+            "description": "Whether the MCP gateway or tool proxy enforces retry/idempotency rules independently of manifest self-attestation (prevents gaming static CI checks by mislabeling mutating tools as idempotent)."
+          },
+          "preconditionCheck": {
+            "type": "string",
+            "enum": ["read-provider-state", "etag-cas", "db-unique-constraint", "none"],
+            "description": "Authoritative state guard executed outside the LLM before a non-idempotent write (e.g. read-provider-state queries GET /v1/charges/{charge_id} to verify amount_refunded before issuing another refund, or etag-cas / db-unique-constraint enforces compare-and-swap)."
+          },
+          "reconcileTool": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional read-only tool or provider lookup (e.g. 'get_charge_refund_status') invoked by the runtime wrapper to reconcile authoritative upstream state before writing or after a timeout."
+          },
+          "maxRetriesPerStep": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "Hard cap on retries for this tool within a single step (must be 0 when retryPolicy is 'never-auto-retry'). Prevents runaway full-history token amplification on repeated timeouts."
+          },
+          "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 300000 }
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "required": ["primary"],
+      "properties": {
+        "primary": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        },
+        "fallback": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "routingStrategy": {
+          "type": "string",
+          "enum": ["single-model", "tiered-80-20", "semantic-router", "cascade"]
+        }
+      }
+    },
+    "protocols": {
+      "type": "object",
+      "properties": {
+        "mcpServers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "transport"],
+            "properties": {
+              "name": { "type": "string" },
+              "transport": { "type": "string", "enum": ["streamable-http", "stdio"] },
+              "endpoint": { "type": "string" },
+              "oauthResourceIndicator": { "type": "boolean" },
+              "schemaSha256": {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$",
+                "description": "Immutable SHA-256 pin of canonical MCP tools/list schemas (prevents silent tool-poisoning rug-pulls; generate at aiagent.org/tools/mcp-schema-auditor)."
+              },
+              "pinnedVersion": {
+                "type": "string",
+                "description": "Pinned immutable version or Git commit SHA of the MCP server."
+              }
+            }
+          }
+        },
+        "a2aAgentCard": {
+          "type": "string",
+          "format": "uri",
+          "description": "URL to /.well-known/agent-card.json (A2A v1.0 standard path; optionally mirrored at /.well-known/agent.json) when supporting Agent-to-Agent delegation."
+        },
+        "a2aCardSignedJws": {
+          "type": "boolean",
+          "description": "Whether the published A2A AgentCard carries RFC 7515 JWS signatures[] to prevent discovery poisoning/spoofing (OWASP ASI07)."
+        },
+        "a2aJwksUri": {
+          "type": "string",
+          "format": "uri",
+          "description": "Out-of-band JWKS URI used by peer agents to verify JWS-signed A2A AgentCards."
+        }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "required": ["maxSteps", "maxCostUsdPerRun", "hitlMutatingActions"],
+      "properties": {
+        "identityAuth": {
+          "type": "string",
+          "enum": ["oauth2-obo-rfc8693", "spiffe-svid", "scoped-jwt", "mtls", "api-key-scoped"]
+        },
+        "dedicatedWorkloadIdentity": {
+          "type": "boolean",
+          "description": "Agent runs under a dedicated non-shared workload identity so out-of-band revocation isolates the agent without breaking shared services."
+        },
+        "tokenTtlSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 86400,
+          "description": "Maximum lifetime in seconds of delegated agent credentials."
+        },
+        "secretsInjection": {
+          "type": "string",
+          "enum": ["proxy-jit-vault", "scoped-env-ephemeral", "static-env", "none"],
+          "description": "How downstream tool credentials are injected. Prefer proxy-jit-vault so the LLM context and code sandbox never see plaintext API secrets."
+        },
+        "killSwitchMechanism": {
+          "type": "string",
+          "enum": ["token-revocation", "gateway-circuit-breaker", "k8s-suspend", "feature-flag-kill", "none"],
+          "description": "Out-of-band operational kill switch able to halt a rogue or compromised agent immediately."
+        },
+        "maxDelegationDepth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Maximum recursive sub-agent delegation hops allowed (0 for leaf agents)."
+        },
+        "maxConcurrentSubAgents": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50,
+          "description": "Hard ceiling on simultaneous fan-out sub-agent executions."
+        },
+        "scopeAttenuation": {
+          "type": "string",
+          "enum": ["strict-subset", "inherit", "none"],
+          "description": "Requires delegated sub-agent scopes to be a strict subset of the invoking principal."
+        },
+        "maxSteps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "maxTokensPerRun": {
+          "type": "integer",
+          "minimum": 1000
+        },
+        "maxCostUsdPerRun": {
+          "type": "number",
+          "minimum": 0.001
+        },
+        "duplicateCallLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Hard non-LLM stall breaker halting identical repeated tool calls."
+        },
+        "hitlMutatingActions": {
+          "type": "boolean",
+          "description": "Requires explicit signed human approval before destructive or external state-mutating actions."
+        },
+        "aclTrimmedRag": {
+          "type": "boolean",
+          "description": "Enforces document-level RBAC/ReBAC permission checks prior to LLM context injection."
+        },
+        "dualGuardrails": {
+          "type": "boolean",
+          "description": "Enforces both input prompt-injection filtering and outbound schema/PII validation."
+        }
+      }
+    },
+    "observability": {
+      "type": "object",
+      "properties": {
+        "opentelemetry": { "type": "boolean" },
+        "otelGenAiSemconvVersion": {
+          "type": "string",
+          "description": "Pinned OpenTelemetry GenAI semantic convention version (e.g. '1.30.0') for gen_ai.* spans."
+        },
+        "capturePromptContent": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether raw prompt/completion text is captured in telemetry traces (set false for confidential/regulated workloads)."
+        },
+        "evalSuiteCommand": { "type": "string" },
+        "minGoldenPassRatePct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "evalGovernance": {
+          "type": "object",
+          "description": "Factor XI evaluation integrity controls: bind passing evidence to code commits, separate evaluator from builder, verify negative controls/mutations can fail red, and periodically retire low-ROI gates.",
+          "properties": {
+            "tieEvidenceToCommitSha": {
+              "type": "boolean",
+              "description": "Passing eval results are bound to a specific Git commit SHA and expire automatically when code or prompts change."
+            },
+            "bindEvalRunId": {
+              "type": "boolean",
+              "description": "Binds passing eval evidence to an immutable independent evaluator run ID alongside the commit SHA so the builder agent cannot silently write its own passing grade."
+            },
+            "independentEvaluator": {
+              "type": "boolean",
+              "description": "Evaluation grading runs via a deterministic oracle or independent model—never the builder agent grading itself."
+            },
+            "mutationTestGate": {
+              "type": "boolean",
+              "description": "Verifies CI checks can actually fail red against seeded regressions or negative controls."
+            },
+            "controlReviewCadenceDays": {
+              "type": "integer",
+              "minimum": 7,
+              "maximum": 365,
+              "description": "Cadence in days to re-measure guardrails and retire controls that no longer earn their latency/token cost as frontier models improve."
+            }
+          }
+        },
+        "decisionProof": {
+          "type": "object",
+          "description": "ARS v1.2 signed per-step decision proof & anti-replay HITL attestation configuration.",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "signingAlgorithm": { "type": "string", "enum": ["Ed25519", "ES256", "HS256"] },
+            "hashChained": { "type": "boolean", "default": true },
+            "chainTopology": { "type": "string", "enum": ["linear", "dag"], "default": "linear" },
+            "canonicalization": { "type": "string", "enum": ["rfc8785-jcs"], "default": "rfc8785-jcs" },
+            "bindHitlToArgsHash": { "type": "boolean", "default": true },
+            "retentionDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
+            "proofSchema": {
+              "type": "string",
+              "format": "uri",
+              "default": "https://aiagent.org/schemas/decision-proof-v1.2.json"
+            }
+          }
+        }
+      }
+    },
+    "governance": {
+      "type": "object",
+      "description": "Enterprise AIMS (ISO/IEC 42001) and transparency (EU AI Act Art. 50) metadata.",
+      "properties": {
+        "ownerTeam": { "type": "string" },
+        "escalationContact": { "type": "string" },
+        "aiDisclosureEnabled": {
+          "type": "boolean",
+          "description": "Discloses to end users that they are interacting with an AI agent (EU AI Act Art. 50)."
+        },
+        "dataClassification": {
+          "type": "string",
+          "enum": ["public", "internal", "confidential", "regulated"]
+        },
+        "piiRedactionBeforeLlm": { "type": "boolean" },
+        "promptRetentionDays": { "type": "integer", "minimum": 0, "maximum": 3650 }
+      }
+    },
+    "standardCompliance": {
+      "type": "object",
+      "properties": {
+        "standard": { "type": "string", "enum": ["ARS-v1.0", "ARS-v1.1", "ARS-v1.2"] },
+        "factorsSatisfied": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 12
+        }
+      }
+    }
+  }
+}

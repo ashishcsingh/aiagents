@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aiagent.org/schemas/decision-proof-v1.2.json",
+  "title": "ARS v1.2 — Signed Per-Step Decision Proof Envelope",
+  "description": "Canonical schema defining a minimal, queryable, hash-chained cryptographic proof record per agent step (supporting linear chains and parallel fan-out DAGs). Replaces unstructured log archaeology with verifiable decision + args hash + HITL approval + timestamp records.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "runId",
+    "stepId",
+    "stepIndex",
+    "timestamp",
+    "actorPrincipal",
+    "decisionType",
+    "argsSha256",
+    "signature"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "enum": ["1.2.0", "1.2.0-draft.1"]
+    },
+    "runId": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 128,
+      "description": "Globally unique identifier for the end-to-end agent execution run (e.g., ULID or UUIDv7)."
+    },
+    "stepId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Unique identifier for this decision step within runId. MUST be assigned at step start (never at flush time) so concurrent out-of-order flushing cannot break parent references."
+    },
+    "stepIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Zero-based monotonic sequence index of this step inside the run."
+    },
+    "prevStepHash": {
+      "type": ["string", "null"],
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "SHA-256 digest of the canonical previous step proof record in linear chains (null only for stepIndex 0)."
+    },
+    "parentStepHashes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^sha256:[a-f0-9]{64}$"
+      },
+      "description": "Optional array of parent step SHA-256 digests for parallel tool fan-out / DAG topologies."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 UTC timestamp recorded by the runtime gateway outside the LLM."
+    },
+    "actorPrincipal": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 200,
+      "description": "Verified delegating user or service principal bound via OAuth 2.1 OBO / SPIFFE SVID / scoped JWT (ARS Factor I)."
+    },
+    "agentId": { "type": "string" },
+    "agentVersion": { "type": "string" },
+    "modelId": { "type": "string" },
+    "decisionType": {
+      "type": "string",
+      "enum": [
+        "tool-call",
+        "tool-retry-blocked",
+        "model-call",
+        "retrieval",
+        "evaluation",
+        "delegation",
+        "hitl-requested",
+        "hitl-resolved",
+        "guardrail-blocked",
+        "budget-halted",
+        "final-response"
+      ]
+    },
+    "toolName": { "type": "string" },
+    "sideEffect": {
+      "type": "string",
+      "enum": ["read-only", "idempotent-write", "non-idempotent-write"]
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Deterministic key derived outside the LLM from immutable business IDs only (e.g., sha256(charge_id + refund_request_id))—never mutable values like amount_cents—paired with upstream provider-state reconciliation."
+    },
+    "idempotencyKeyStrategy": {
+      "type": "string",
+      "enum": ["business-entity-key", "run-step-args-hash", "caller-supplied", "none"]
+    },
+    "preconditionCheckSha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "Optional SHA-256 digest of the canonical upstream provider-state read (e.g., GET /v1/charges/{id} amount_refunded check) verified outside the LLM prior to executing a non-idempotent write."
+    },
+    "argsSha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "SHA-256 hash of canonicalized (RFC 8785 JCS) tool arguments—keeps raw PII/secrets out of audit logs."
+    },
+    "resultSha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "evaluationsSha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "Optional SHA-256 digest of the canonical array of sub-evaluations / candidate rankings inside this step. Keeps one compact proof envelope per step (~11% overhead) instead of per-evaluation (~43%) while committing to every filtered/ranked candidate."
+    },
+    "evaluationCount": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Optional number of candidate evaluations committed by evaluationsSha256 inside this step."
+    },
+    "hitlApproval": {
+      "type": "object",
+      "required": ["approverPrincipal", "decision", "approvedAt", "approvalHash"],
+      "properties": {
+        "approverPrincipal": { "type": "string" },
+        "decision": { "type": "string", "enum": ["approved", "rejected", "modified", "expired"] },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional RFC 3339 UTC expiry timestamp after which this human approval must not be executed."
+        },
+        "approvalHash": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "description": "sha256(approverPrincipal|runId|stepId|toolName|argsSha256) (or legacy 4-tuple without toolName) binding approval to exact tool & arguments."
+        },
+        "reason": { "type": "string", "maxLength": 500 }
+      },
+      "additionalProperties": false
+    },
+    "outcomeStatus": {
+      "type": "string",
+      "enum": ["allowed", "executed", "blocked", "pending-hitl", "error"]
+    },
+    "otelTraceId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{32}$"
+    },
+    "otelSpanId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "policyDigestSha256": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "Optional SHA-256 digest of the canonical agent.json manifest governing this step (in-toto layout binding—proves which safety policy was active at execution time)."
+    },
+    "transparencyReceipt": {
+      "type": "object",
+      "description": "Optional append-only transparency log receipt (IETF SCITT / Sigstore / Rekor) anchoring this signed decision proof for non-repudiable external audits.",
+      "required": ["logId", "entryId"],
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "entryId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "integratedAt": { "type": "string", "format": "date-time" },
+        "inclusionProof": { "type": "string", "minLength": 16 }
+      },
+      "additionalProperties": false
+    },
+    "signature": {
+      "type": "object",
+      "required": ["alg", "keyId", "sig"],
+      "properties": {
+        "alg": { "type": "string", "enum": ["Ed25519", "ES256", "HS256"] },
+        "keyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sig": { "type": "string", "minLength": 32 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

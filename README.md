@@ -112,3 +112,38 @@ aiagents/
 
 ## 📄 License
 This project is licensed under the [MIT License](LICENSE).
+
+---
+
+## 🛡️ ARS v1.2 GitHub Action & CLI (Agent Readiness Standard)
+
+This public repository also hosts the official **ARS v1.2 GitHub Action**, zero-dependency CLI (`cli/ars-check.mjs`), JSON Schemas (`schemas/`), RFC-002 spec (`docs/rfcs/ars-v1.2-decision-proofs.md`), and Ed25519 conformance test vector (`schemas/examples/`).
+
+### Run in GitHub Actions (No `curl | node` Required)
+
+```yaml
+- name: Audit agent.json against ARS v1.2
+  uses: ashishcsingh/aiagents@main
+  with:
+    manifest: agent.json
+    min-score: '9'
+    sarif-file: ars-results.sarif
+
+- name: Upload ARS findings to GitHub Security tab
+  if: always()
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: ars-results.sarif
+```
+
+### Verify Signed Per-Step Decision Proofs (Linear or Parallel DAG)
+
+```yaml
+- name: Verify Signed ARS v1.2 Proof Trace
+  uses: ashishcsingh/aiagents@main
+  with:
+    verify-proofs: trace.jsonl
+    jwks: keys.json
+```
+
+Full documentation & interactive auditor: **[https://aiagent.org/standard/](https://aiagent.org/standard/)**

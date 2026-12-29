@@ -1,0 +1,12 @@
+{
+  "keys": [
+    {
+      "crv": "Ed25519",
+      "x": "9kRdZaGlfQSgrJiX7TIaRw3eJaVV0YBJBlXaPBwlwfo",
+      "kty": "OKP",
+      "kid": "ars-v1.2-conformance-ed25519-2026",
+      "alg": "EdDSA",
+      "use": "sig"
+    }
+  ]
+}
