@@ -141,5 +141,9 @@ Because concurrent tool calls inside a single turn have **no natural sibling ord
 - Reference the canonical public artifacts directly:
   - RFC specification: `https://aiagent.org/docs/rfcs/ars-v1.2-decision-proofs.md`
   - Adopted JSON Schema: `https://aiagent.org/schemas/decision-proof-v1.2.json`
-  - Offline verifier CLI: `curl -fsSL https://aiagent.org/cli/ars-check.mjs | node - --verify-proofs trace.jsonl`
+  - Conformance test vector + JWKS: `https://aiagent.org/schemas/examples/ars-v1.2-dag-trace.jsonl` · `https://aiagent.org/schemas/examples/ars-v1.2-test-jwks.json`
+  - Offline verifier CLI (Node.js): `curl -fsSL https://aiagent.org/cli/ars-check.mjs | node - --verify-proofs trace.jsonl`
+- **Reference Implementations (Interop-Verified):**
+  - **Node.js CLI & GitHub Action (`aiagent.org`):** [`aiagent.org/cli/ars-check.mjs`](https://aiagent.org/cli/ars-check.mjs) · GitHub mirror: [`ashishcsingh/aiagents`](https://github.com/ashishcsingh/aiagents)
+  - **TypeScript Reference Emitter + Verifier (Community, dependency-free):** [`shreenarayan123/ars-proof-ts`](https://github.com/shreenarayan123/ars-proof-ts) by Shreenarayan Jaiswal — passes the RFC-002 conformance DAG vector and bidirectional Ed25519/JWKS round-trip verification against `ars-check.mjs --verify-proofs`.
 - To register an ARS v1.2-compliant open-source agent, submit to the public community registry: [`ashishcsingh/aiagents`](https://github.com/ashishcsingh/aiagents/issues/new?template=submit_agent.yml).
