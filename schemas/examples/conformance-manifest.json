@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "1.2.0",
+  "standard": "ARS-v1.2",
+  "rfc": "https://aiagent.org/docs/rfcs/ars-v1.2-decision-proofs.md",
+  "jwks": "ars-v1.2-test-jwks.json",
+  "vectors": [
+    {
+      "id": "valid-parallel-dag",
+      "path": "ars-v1.2-dag-trace.jsonl",
+      "expectValid": true,
+      "description": "4-step out-of-order parallel fan-out/fan-in DAG with evaluationsSha256, omitted optional fields, HITL approvalHash, and Ed25519 JWKS signatures."
+    },
+    {
+      "id": "negative-tampered-signature",
+      "path": "negative/tampered-signature.jsonl",
+      "expectValid": false,
+      "expectedRule": "Ed25519 signature verification must fail when argsSha256 is tampered post-signing."
+    },
+    {
+      "id": "negative-dag-cycle",
+      "path": "negative/dag-cycle.jsonl",
+      "expectValid": false,
+      "expectedRule": "DAG verifier must reject traces with cycles or missing root/parent digests."
+    },
+    {
+      "id": "negative-expired-hitl",
+      "path": "negative/expired-hitl.jsonl",
+      "expectValid": false,
+      "expectedRule": "Verifier must fail when outcomeStatus=executed occurs after hitlApproval.expiresAt."
+    },
+    {
+      "id": "negative-rejected-hitl-executed",
+      "path": "negative/rejected-hitl-executed.jsonl",
+      "expectValid": false,
+      "expectedRule": "Verifier must fail when outcomeStatus=executed with hitlApproval.decision=rejected."
+    },
+    {
+      "id": "negative-cross-run-parent",
+      "path": "negative/cross-run-parent.jsonl",
+      "expectValid": false,
+      "expectedRule": "Verifier must reject parentStepHashes referencing a step from a different runId."
+    }
+  ]
+}

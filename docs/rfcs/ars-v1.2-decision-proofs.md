@@ -141,6 +141,7 @@ Because concurrent tool calls inside a single turn have **no natural sibling ord
 - Reference the canonical public artifacts directly:
   - RFC specification: `https://aiagent.org/docs/rfcs/ars-v1.2-decision-proofs.md`
   - Adopted JSON Schema: `https://aiagent.org/schemas/decision-proof-v1.2.json`
+  - Conformance suite manifest (6 vectors: 1 valid parallel DAG + 5 negative tampering/cycle/HITL/cross-run vectors): `https://aiagent.org/schemas/examples/conformance-manifest.json`
   - Conformance test vector + JWKS: `https://aiagent.org/schemas/examples/ars-v1.2-dag-trace.jsonl` · `https://aiagent.org/schemas/examples/ars-v1.2-test-jwks.json`
   - Offline verifier CLI (Node.js): `curl -fsSL https://aiagent.org/cli/ars-check.mjs | node - --verify-proofs trace.jsonl`
 - **Reference Implementations (Interop-Verified):**
