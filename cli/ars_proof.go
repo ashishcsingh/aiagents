@@ -224,6 +224,16 @@ func verifyTrace(records []map[string]any, jwks map[string]ed25519.PublicKey, la
 		if !sha256Re.MatchString(argsSha) {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: argsSha256 must match sha256:<64 hex>.", lbl))
 		}
+		if rawEvalSha, exists := rec["evaluationsSha256"]; exists && rawEvalSha != nil {
+			if evalSha, ok := rawEvalSha.(string); !ok || !sha256Re.MatchString(evalSha) {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: evaluationsSha256 must match sha256:<64 hex>.", lbl))
+			}
+		}
+		if rawEvalCnt, exists := rec["evaluationCount"]; exists && rawEvalCnt != nil {
+			if cnt, ok := intField(rec, "evaluationCount"); !ok || cnt < 0 {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: evaluationCount must be a non-negative integer.", lbl))
+			}
+		}
 
 		// Cryptographic Ed25519 verification with strict kid lookup
 		if sigObj, ok := rec["signature"].(map[string]any); ok {
@@ -279,10 +289,27 @@ func verifyTrace(records []map[string]any, jwks map[string]ed25519.PublicKey, la
 			grp.byHash[h] = n
 		}
 
-		// HITL checks
+		// HITL checks (required fields, approvalHash binding, rejected-execution block, expiry)
 		if hitl, ok := rec["hitlApproval"].(map[string]any); ok {
+			approver := strField(hitl, "approverPrincipal")
 			decision := strField(hitl, "decision")
+			approvedAt := strField(hitl, "approvedAt")
+			approvalHash := strField(hitl, "approvalHash")
 			outcome := strField(rec, "outcomeStatus")
+			validDecision := decision == "approved" || decision == "rejected" || decision == "expired"
+			if approver == "" || !validDecision || approvedAt == "" || !sha256Re.MatchString(approvalHash) {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: hitlApproval requires approverPrincipal, decision (approved|rejected|expired), approvedAt, and sha256 approvalHash.", lbl))
+			} else {
+				toolName := strField(rec, "toolName")
+				expectedLegacy := sha256Digest([]byte(fmt.Sprintf("%s|%s|%s|%s", approver, runID, stepID, argsSha)))
+				expectedV121 := ""
+				if toolName != "" {
+					expectedV121 = sha256Digest([]byte(fmt.Sprintf("%s|%s|%s|%s|%s", approver, runID, stepID, toolName, argsSha)))
+				}
+				if approvalHash != expectedLegacy && (expectedV121 == "" || approvalHash != expectedV121) {
+					res.Errors = append(res.Errors, fmt.Sprintf("%s: hitlApproval.approvalHash does not match approverPrincipal|runId|stepId|[toolName|]argsSha256.", lbl))
+				}
+			}
 			if outcome == "executed" && decision != "approved" {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: outcomeStatus=\"executed\" despite hitlApproval.decision=%q.", lbl, decision))
 			}
