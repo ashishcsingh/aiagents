@@ -332,6 +332,14 @@ def verify_proofs(
             if req not in rec or rec[req] is None:
                 errors.append(f"{label}: missing required field '{req}'.")
 
+        step_idx_val = rec.get("stepIndex")
+        if not isinstance(step_idx_val, int) or isinstance(step_idx_val, bool) or step_idx_val < 0:
+            errors.append(f"{label}: stepIndex must be a non-negative integer.")
+
+        rec_ts_ms = _parse_iso_ms(rec.get("timestamp"))
+        if rec_ts_ms is None:
+            errors.append(f"{label}: timestamp must be a valid ISO-8601 date-time string.")
+
         if not SHA256_RE.match(str(rec.get("argsSha256") or "")):
             errors.append(f"{label}: argsSha256 must match sha256:<64 hex>.")
 
@@ -366,7 +374,6 @@ def verify_proofs(
         else:
             errors.append(f"{label}: signature must be an object.")
 
-        rec_ts_ms = _parse_iso_ms(rec.get("timestamp"))
         run_id = rec.get("runId")
         step_id = rec.get("stepId")
         if isinstance(run_id, str) and run_id:
@@ -388,19 +395,23 @@ def verify_proofs(
             decision = hitl.get("decision")
             approved_at = hitl.get("approvedAt")
             approval_hash = str(hitl.get("approvalHash") or "")
-            if not approver or not decision or not approved_at or not SHA256_RE.match(approval_hash):
-                errors.append(f"{label}: hitlApproval requires approverPrincipal, decision, approvedAt, and sha256 approvalHash.")
+            if not approver or decision not in ("approved", "rejected", "expired") or _parse_iso_ms(approved_at) is None or not SHA256_RE.match(approval_hash):
+                errors.append(f"{label}: hitlApproval requires approverPrincipal, decision (approved|rejected|expired), valid ISO approvedAt, and sha256 approvalHash.")
             if rec.get("outcomeStatus") == "executed" and decision != "approved":
                 errors.append(f"{label}: outcomeStatus='executed' despite hitlApproval.decision='{decision}' (must be 'approved').")
-            exp_ms = _parse_iso_ms(hitl.get("expiresAt"))
-            if exp_ms is not None and rec_ts_ms is not None and rec_ts_ms > exp_ms and rec.get("outcomeStatus") == "executed":
-                errors.append(f"{label}: executed after hitlApproval.expiresAt ({hitl.get('expiresAt')}).")
+            raw_exp = hitl.get("expiresAt")
+            if raw_exp is not None and raw_exp != "":
+                exp_ms = _parse_iso_ms(raw_exp)
+                if exp_ms is None:
+                    errors.append(f"{label}: hitlApproval.expiresAt must be a valid ISO-8601 date-time string.")
+                elif rec_ts_ms is not None and rec_ts_ms > exp_ms and rec.get("outcomeStatus") == "executed":
+                    errors.append(f"{label}: executed after hitlApproval.expiresAt ({raw_exp}).")
             if approver and run_id and step_id and rec.get("argsSha256") and SHA256_RE.match(approval_hash):
                 tool_name = rec.get("toolName")
                 exp_v121 = compute_hitl_approval_hash(str(approver), str(run_id), str(step_id), str(tool_name), str(rec["argsSha256"])) if tool_name else None
                 exp_legacy = sha256_digest(f"{approver}|{run_id}|{step_id}|{rec['argsSha256']}")
                 if approval_hash not in (exp_v121, exp_legacy):
-                    warnings.append(f"{label}: approvalHash uses custom binding formula.")
+                    errors.append(f"{label}: hitlApproval.approvalHash does not match approverPrincipal|runId|stepId|[toolName|]argsSha256.")
 
     # Pass 2: Topology verification (DAG or strict linear chain)
     run_summaries: List[Dict[str, Any]] = []

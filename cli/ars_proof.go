@@ -220,6 +220,13 @@ func verifyTrace(records []map[string]any, jwks map[string]ed25519.PublicKey, la
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: missing required field %q.", lbl, rf))
 			}
 		}
+		if idxNum, okIdx := intField(rec, "stepIndex"); !okIdx || idxNum < 0 {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: stepIndex must be a non-negative integer.", lbl))
+		}
+		ts, hasTs := parseISO(strField(rec, "timestamp"))
+		if !hasTs {
+			res.Errors = append(res.Errors, fmt.Sprintf("%s: timestamp must be a valid ISO-8601 date-time string.", lbl))
+		}
 		argsSha := strField(rec, "argsSha256")
 		if !sha256Re.MatchString(argsSha) {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: argsSha256 must match sha256:<64 hex>.", lbl))
@@ -266,7 +273,6 @@ func verifyTrace(records []map[string]any, jwks map[string]ed25519.PublicKey, la
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: signature must be an object.", lbl))
 		}
 
-		ts, hasTs := parseISO(strField(rec, "timestamp"))
 		runID := strField(rec, "runId")
 		if runID != "" {
 			grp, exists := groups[runID]
@@ -294,11 +300,12 @@ func verifyTrace(records []map[string]any, jwks map[string]ed25519.PublicKey, la
 			approver := strField(hitl, "approverPrincipal")
 			decision := strField(hitl, "decision")
 			approvedAt := strField(hitl, "approvedAt")
+			_, hasApprovedAt := parseISO(approvedAt)
 			approvalHash := strField(hitl, "approvalHash")
 			outcome := strField(rec, "outcomeStatus")
 			validDecision := decision == "approved" || decision == "rejected" || decision == "expired"
-			if approver == "" || !validDecision || approvedAt == "" || !sha256Re.MatchString(approvalHash) {
-				res.Errors = append(res.Errors, fmt.Sprintf("%s: hitlApproval requires approverPrincipal, decision (approved|rejected|expired), approvedAt, and sha256 approvalHash.", lbl))
+			if approver == "" || !validDecision || !hasApprovedAt || !sha256Re.MatchString(approvalHash) {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: hitlApproval requires approverPrincipal, decision (approved|rejected|expired), valid ISO approvedAt, and sha256 approvalHash.", lbl))
 			} else {
 				toolName := strField(rec, "toolName")
 				expectedLegacy := sha256Digest([]byte(fmt.Sprintf("%s|%s|%s|%s", approver, runID, stepID, argsSha)))
@@ -313,8 +320,12 @@ func verifyTrace(records []map[string]any, jwks map[string]ed25519.PublicKey, la
 			if outcome == "executed" && decision != "approved" {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: outcomeStatus=\"executed\" despite hitlApproval.decision=%q.", lbl, decision))
 			}
-			if expStr := strField(hitl, "expiresAt"); expStr != "" && outcome == "executed" {
-				if expTs, okExp := parseISO(expStr); okExp && hasTs && ts.After(expTs) {
+			if rawExp, existsExp := hitl["expiresAt"]; existsExp && rawExp != nil && rawExp != "" {
+				expStr := strField(hitl, "expiresAt")
+				expTs, okExp := parseISO(expStr)
+				if !okExp {
+					res.Errors = append(res.Errors, fmt.Sprintf("%s: hitlApproval.expiresAt must be a valid ISO-8601 date-time string.", lbl))
+				} else if outcome == "executed" && hasTs && ts.After(expTs) {
 					res.Errors = append(res.Errors, fmt.Sprintf("%s: executed after hitlApproval.expiresAt (%s).", lbl, expStr))
 				}
 			}
