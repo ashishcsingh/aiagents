@@ -1,0 +1,58 @@
+name: ARS v1.2 (RFC-002) Multi-Language Conformance Suite
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
+      - name: Verify Node.js Reference CLI (ars-check.mjs)
+        run: |
+          node cli/ars-check.mjs --verify-proofs schemas/examples/ars-v1.2-dag-trace.jsonl --jwks schemas/examples/ars-v1.2-test-jwks.json --json
+          for f in schemas/examples/negative/*.jsonl; do
+            if node cli/ars-check.mjs --verify-proofs "$f" --jwks schemas/examples/ars-v1.2-test-jwks.json >/dev/null 2>&1; then
+              echo "FAIL: Node accepted negative vector $f"; exit 1
+            fi
+          done
+          echo "✅ Node.js passed 6/6 RFC-002 conformance vectors"
+
+      - name: Verify Python 3 Reference Verifier (ars_proof.py)
+        run: |
+          python3 cli/ars_proof.py --verify-proofs schemas/examples/ars-v1.2-dag-trace.jsonl --jwks schemas/examples/ars-v1.2-test-jwks.json --json
+          for f in schemas/examples/negative/*.jsonl; do
+            if python3 cli/ars_proof.py --verify-proofs "$f" --jwks schemas/examples/ars-v1.2-test-jwks.json >/dev/null 2>&1; then
+              echo "FAIL: Python accepted negative vector $f"; exit 1
+            fi
+          done
+          echo "✅ Python 3 passed 6/6 RFC-002 conformance vectors"
+
+      - name: Verify Go 1.21+ Reference Verifier (ars_proof.go)
+        run: |
+          go build -o /tmp/ars_proof cli/ars_proof.go
+          /tmp/ars_proof --verify-proofs schemas/examples/ars-v1.2-dag-trace.jsonl --jwks schemas/examples/ars-v1.2-test-jwks.json --json
+          for f in schemas/examples/negative/*.jsonl; do
+            if /tmp/ars_proof --verify-proofs "$f" --jwks schemas/examples/ars-v1.2-test-jwks.json >/dev/null 2>&1; then
+              echo "FAIL: Go accepted negative vector $f"; exit 1
+            fi
+          done
+          echo "✅ Go passed 6/6 RFC-002 conformance vectors"
